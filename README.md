@@ -1,3 +1,7 @@
+<p align="center"><a href="https://asciiverse.sh"><img src="https://asciiverse.sh/img/logo.png" alt="Asciiverse: where text comes alive" width="396"></a></p>
+
+> Part of [Asciiverse](https://asciiverse.sh), a free collection of over 400 terminal games and programs, old and new, installed and launched by one small client, [av](https://asciiverse.sh/get-av.html).
+
 **In Asciiverse:** this is the terminal edition of Goblin Hack, built for
 the [Asciiverse](https://asciiverse.sh) catalog: `av install goblinhack`
 plays it in any terminal (100 by 30 or larger), with no window. Arrow keys
