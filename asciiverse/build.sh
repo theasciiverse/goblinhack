@@ -26,11 +26,15 @@ deps="$root/avbuild"
 prefix="$deps/prefix"
 mkdir -p "$deps"
 arch=${CC_ARCH:+-DCMAKE_OSX_ARCHITECTURES=$CC_ARCH}
+# Windows (MSYS2, UCRT64 or CLANGARM64): the same, with Ninja, linked fully
+# static; SDL plays through Windows' own audio (WASAPI)
+gen=""
+[ -n "${MSYSTEM:-}" ] && gen="-G Ninja"
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 
 if [ ! -f "$prefix/lib/libSDL2.a" ]; then
   [ -d "$deps/SDL" ] || git clone -q --depth 1 -b "release-$SDL2" https://github.com/libsdl-org/SDL "$deps/SDL"
-  cmake -S "$deps/SDL" -B "$deps/SDL-build" -DCMAKE_BUILD_TYPE=Release \
+  cmake -S "$deps/SDL" -B "$deps/SDL-build" $gen -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DSDL_SHARED=OFF -DSDL_STATIC=ON \
     -DSDL_TEST=OFF -DSDL_VIDEO=OFF -DSDL_RENDER=OFF -DSDL_JOYSTICK=OFF \
     -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF -DSDL_SENSOR=OFF -DSDL_DLOPEN=ON \
@@ -41,7 +45,7 @@ fi
 
 if [ ! -f "$prefix/lib/libSDL2_mixer.a" ]; then
   [ -d "$deps/SDL_mixer" ] || git clone -q --depth 1 -b "release-$SDL2_MIXER" https://github.com/libsdl-org/SDL_mixer "$deps/SDL_mixer"
-  cmake -S "$deps/SDL_mixer" -B "$deps/SDL_mixer-build" -DCMAKE_BUILD_TYPE=Release \
+  cmake -S "$deps/SDL_mixer" -B "$deps/SDL_mixer-build" $gen -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
     -DBUILD_SHARED_LIBS=OFF -DSDL2MIXER_SAMPLES=OFF -DSDL2MIXER_VORBIS=OFF \
     -DSDL2MIXER_OPUS=OFF -DSDL2MIXER_FLAC=OFF -DSDL2MIXER_MOD=OFF \
@@ -57,12 +61,19 @@ audio_libs=$(pkg-config --static --libs SDL2_mixer sdl2)
 archflag=${CC_ARCH:+-arch $CC_ARCH}
 static_cxx=""
 [ "$(uname)" = Darwin ] || static_cxx="-static-libstdc++ -static-libgcc"
+x=""
+if [ -n "${MSYSTEM:-}" ]; then
+  # no SDL2main and no -mwindows: the game is a console program
+  audio_libs=$(printf '%s\n' $audio_libs | grep -v -x -e '-lSDL2main' -e '-mwindows' | tr '\n' ' ')
+  static_cxx="-static"
+  x=.exe
+fi
 
 make -f asciiverse/Makefile -j "$jobs" SOUND=1 OPT="-O2 $archflag" \
   AUDIO_CFLAGS="$audio_cflags" AUDIO_LIBS="$audio_libs" \
   LDFLAGS="$archflag $static_cxx"
 
-cp build-terminal/goblinhack goblinhack
-strip goblinhack
-file goblinhack
-ls -l goblinhack
+cp build-terminal/goblinhack$x goblinhack$x
+strip goblinhack$x
+file goblinhack$x
+ls -l goblinhack$x

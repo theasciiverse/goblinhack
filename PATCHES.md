@@ -57,6 +57,32 @@ own sources change only in small hooks, all under `GHACK_TERMINAL`.
 - **Sound** through SDL2_mixer (`audio.cpp`, the only file that sees the
   real SDL2 headers); `--silent` or `GOBLINHACK_SILENT=1` opens no audio
   device. `make -f asciiverse/Makefile SOUND=0` builds with no SDL at all.
+- **Windows** (10 and later, x64 and ARM64): the console in VT mode takes
+  the same escape sequences and sends keys and mouse reports as the same
+  bytes, so `terminal.cpp` differs only in its console handling, under
+  `_WIN32`: output to `CONOUT$`, input and resizes through
+  `ReadConsoleInputW` (keys turned into the UTF-8 bytes a terminal
+  sends), the console's window size, `%APPDATA%\goblinhack` as the state
+  folder, `wcwidth()` (Windows' C library has none) from Markus Kuhn's
+  public-domain one, shortened, and the program's arguments from
+  `__argv`, since Windows hands start-up constructors none. Windows
+  consoles have no kitty keyboard protocol, so keys take the plain-bytes
+  path with its short hold. `ghack_sdl_shim.h` gives `SDL_SysWMinfo` the
+  `window` member the game's own Windows code reads (`src/sdl/window.cpp`;
+  never reached, as there is no window); that code also gets an explicit
+  `(HWND)` cast clang wants. For clang on Windows: `gh_pixel.h` keeps
+  `gh_sys.h`'s `int64` macro out of `<windows.h>`
+  (`push_macro`/`pop_macro`), whose `typedef`s it broke, and pointers
+  turned into `long` go through `long long` first (`(long)(long long)p`
+  in `gh_stream.h`, `src/misc/ptr.cpp` and two log lines in
+  `src/levels/level.cpp`), as clang refuses a direct cast where `long` is
+  32 bits; the value is the same on Linux and macOS and the same as gcc's
+  on Windows x64. `src/main/updater.cpp`, the old Windows release's
+  self-updater (curl from SourceForge), is left out of the terminal
+  edition, which never called it. `gh_sys.h` includes
+  `<iterator>`, which clang's C++ library does not bring in with the
+  others (`back_insert_iterator` in `src/io/dir.cpp` and
+  `src/ui/player_powerup_chooser.cpp`).
 - **Session log**: `GOBLINHACK_LOG=1` writes `goblinhack-terminal.log` in
   the state folder: every key, resizes, and a snapshot (level, hero square)
   once a second.
@@ -70,7 +96,13 @@ own sources change only in small hooks, all under `GHACK_TERMINAL`.
   beside it.
 - `asciiverse/nfpm.yaml`: .deb, .rpm and Arch packages, the binary in
   `/usr/bin`, the game's files in `/usr/share/goblinhack/resources`.
+- `asciiverse/build.sh` on Windows (MSYS2: UCRT64 with gcc for x64,
+  CLANGARM64 with clang for ARM64): the same SDL2 and SDL2_mixer builds
+  (with Ninja; SDL plays through WASAPI), the game linked fully static,
+  and without SDL2main and `-mwindows`, which SDL's pkg-config adds on
+  Windows and which would make it a windowed program with no console.
 - `.github/workflows/release.yml`: Linux x86-64 and ARM64, macOS x86-64 and
-  ARM64. No Windows: the terminal code reads the terminal through POSIX
-  (termios, poll).
+  ARM64 (both on the Intel runner, arm64 cross-compiled, since the arm64
+  runners were often not available), Windows x64 and ARM64
+  (`goblinhack-<target>.zip`, since v1.20+20210926-av.2).
 - `asciiverse/record-preview.py`: the catalog preview.

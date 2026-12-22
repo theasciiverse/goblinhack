@@ -49,7 +49,7 @@
 //
 void gh_main_installer (void)
 {
-#if defined WIN32 || defined __CYGWIN__
+#if (defined WIN32 || defined __CYGWIN__) && !defined GHACK_TERMINAL /* Asciiverse: never called in the terminal edition */
     //
     // e.g. save as goblinhack-1.15-windows.exe
     //

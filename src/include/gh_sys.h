@@ -35,6 +35,7 @@
 #include <list>
 #include <map>
 #include <algorithm>
+#include <iterator> /* Asciiverse: back_insert_iterator, which libc++ (clang) does not bring in by itself */
 #include <typeinfo>
 #include <stdexcept>
 #include <iostream>

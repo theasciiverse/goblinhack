@@ -25,7 +25,11 @@
 #define _GH_PIXEL_H_
 
 #if defined WIN32 || defined __CYGWIN__
+/* Asciiverse: gh_sys.h's int64 macro kept out of the Windows headers */
+#pragma push_macro("int64")
+#undef int64
 #include <windows.h>
+#pragma pop_macro("int64")
 #endif
 /* Defined before OpenGL and GLUT includes to avoid deprecation messages */
 #define GL_SILENCE_DEPRECATION

@@ -44,7 +44,7 @@ void add_ptr (void *old_ptr, void *new_ptr)
 {
     GH_FUNCTION()
 
-    ptrs[(long)old_ptr] = (long)new_ptr;
+    ptrs[(long)(long long)old_ptr] = (long)(long long)new_ptr;
 }
 
 //
@@ -54,10 +54,10 @@ void *get_ptr (void *old_ptr, string name)
 {
     GH_FUNCTION()
 
-    if (!ptrs[(long)old_ptr]) {
-        GH_THROW("cant restore pointer " + name + " " + tostring((long)old_ptr));
+    if (!ptrs[(long)(long long)old_ptr]) {
+        GH_THROW("cant restore pointer " + name + " " + tostring((long)(long long)old_ptr));
         return (NULL);
     }
 
-    return (void*) (ptrs[(long)old_ptr]);
+    return (void*) (ptrs[(long)(long long)old_ptr]);
 }

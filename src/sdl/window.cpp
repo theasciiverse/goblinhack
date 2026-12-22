@@ -110,7 +110,7 @@ bool gh_surface::screensize (gh_size & s)
 
         HWND current;
 
-        current = info.window;
+        current = (HWND) info.window; /* Asciiverse: explicit for clang */
         top = GetDesktopWindow();
 
         GetWindowRect(top, &top_rect);

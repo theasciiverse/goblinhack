@@ -31,13 +31,25 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdio.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+/*
+ * Windows (10 and later): the console in VT mode takes the same escape
+ * sequences and sends keys and mouse reports as the same bytes, so only the
+ * console handling differs: CONOUT$ for output, ReadConsoleInputW for input
+ * and resizes, and no termios, poll or SIGWINCH.
+ */
+#include <direct.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -47,8 +59,18 @@ term_cell term_frame[TERM_MAX_H][TERM_MAX_W];
 static bool           term_tty;
 static bool           term_started;
 static int            term_fd = -1;
+#ifdef _WIN32
+static HANDLE         term_hin  = INVALID_HANDLE_VALUE;
+static HANDLE         term_hout = INVALID_HANDLE_VALUE;
+static DWORD          term_saved_in_mode;
+static DWORD          term_saved_out_mode;
+static UINT           term_saved_out_cp;
+static UINT           term_saved_in_cp;
+static bool           term_have_saved_modes;
+#else
 static bool           term_have_saved_termios;
 static struct termios term_saved_termios;
+#endif
 static int            term_cols = 100;
 static int            term_rows = 30;
 static volatile bool  term_resized;
@@ -89,13 +111,48 @@ static bool term_is_move_key(int k)
 }
 static const uint64_t TERM_ESC_WAIT_MS = 30;
 
+#ifdef _WIN32
+/* no wcwidth() in Windows' C library: the main blocks of Markus Kuhn's
+ * public-domain mk_wcwidth(), shortened (only the width-1 test matters here) */
+static int term_wcwidth(uint32_t c)
+{
+    if (c < 32 || (c >= 0x7f && c < 0xa0)) return -1;
+    if ((c >= 0x0300 && c <= 0x036f) || (c >= 0x200b && c <= 0x200f) ||
+        (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff) return 0;
+    if ((c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf && c != 0x303f) ||
+        (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
+        (c >= 0xfe30 && c <= 0xfe6f) || (c >= 0xff00 && c <= 0xff60) ||
+        (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1f64f) ||
+        (c >= 0x1f900 && c <= 0x1f9ff) || (c >= 0x20000 && c <= 0x3fffd)) return 2;
+    return 1;
+}
+#define wcwidth(c) term_wcwidth((uint32_t) (c))
+
+static uint64_t term_now_ms(void) { return (uint64_t) GetTickCount64(); }
+#else
 static uint64_t term_now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+#endif
 
+#ifdef _WIN32
+static void term_write(const std::string &s)
+{
+    const char *p = s.data();
+    DWORD       n = (DWORD) s.size();
+    while (n && term_hout != INVALID_HANDLE_VALUE) {
+        DWORD w = 0;
+        if (!WriteFile(term_hout, p, n, &w, NULL) || !w) {
+            return;
+        }
+        p += w;
+        n -= w;
+    }
+}
+#else
 static void term_write(const std::string &s)
 {
     const char *p = s.data();
@@ -112,6 +169,7 @@ static void term_write(const std::string &s)
         n -= (size_t) w;
     }
 }
+#endif
 
 void terminal_log(const std::string &line)
 {
@@ -122,6 +180,16 @@ void terminal_log(const std::string &line)
     fflush(term_logf);
 }
 
+#ifdef _WIN32
+static void term_read_size(void)
+{
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (term_hout != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(term_hout, &info)) {
+        term_cols = info.srWindow.Right - info.srWindow.Left + 1;
+        term_rows = info.srWindow.Bottom - info.srWindow.Top + 1;
+    }
+}
+#else
 static void term_read_size(void)
 {
     struct winsize ws;
@@ -132,6 +200,7 @@ static void term_read_size(void)
 }
 
 static void term_on_winch(int) { term_resized = true; }
+#endif
 
 int terminal_cols(void) { return std::min(term_cols, (int) TERM_MAX_W); }
 int terminal_rows(void) { return std::min(term_rows, (int) TERM_MAX_H); }
@@ -143,8 +212,12 @@ int terminal_rows(void) { return std::min(term_rows, (int) TERM_MAX_H); }
 static void term_mkdirs(const std::string &path)
 {
     for (size_t i = 1; i <= path.size(); i++) {
-        if (i == path.size() || path[i] == '/') {
+        if (i == path.size() || path[i] == '/' || path[i] == '\\') {
+#ifdef _WIN32
+            _mkdir(path.substr(0, i).c_str());
+#else
             mkdir(path.substr(0, i).c_str(), 0700);
+#endif
         }
     }
 }
@@ -186,7 +259,19 @@ static void term_find_exe(void)
 {
     char buf[4096];
     buf[0] = 0;
-#ifdef __APPLE__
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, buf, sizeof(buf) - 1);
+    buf[n < sizeof(buf) ? n : 0] = 0;
+    for (char *c = buf; *c; c++) {
+        if (*c == '\\') {
+            *c = '/';
+        }
+    }
+    term_exe = buf;
+    size_t wslash = term_exe.rfind('/');
+    term_exe = (wslash == std::string::npos) ? "." : term_exe.substr(0, wslash);
+    return;
+#elif defined(__APPLE__)
     uint32_t size = sizeof(buf);
     if (_NSGetExecutablePath(buf, &size) != 0) {
         buf[0] = 0;
@@ -195,6 +280,7 @@ static void term_find_exe(void)
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     buf[n > 0 ? n : 0] = 0;
 #endif
+#ifndef _WIN32
     char real[4096];
     if (buf[0] && realpath(buf, real)) {
         term_exe = real;
@@ -203,6 +289,7 @@ static void term_find_exe(void)
     }
     size_t slash = term_exe.rfind('/');
     term_exe = (slash == std::string::npos) ? "." : term_exe.substr(0, slash);
+#endif
 }
 
 /*
@@ -225,6 +312,20 @@ static void term_setup_state(void)
 {
     std::string dir;
     const char *xdg = getenv("XDG_STATE_HOME");
+#ifdef _WIN32
+    /* Windows: %APPDATA%\goblinhack */
+    const char *appdata = getenv("APPDATA");
+    if (appdata && appdata[0]) {
+        dir = appdata;
+        for (size_t i = 0; i < dir.size(); i++) {
+            if (dir[i] == '\\') {
+                dir[i] = '/';
+            }
+        }
+    }
+    xdg = NULL;
+    if (dir.empty())
+#endif
     if (xdg && xdg[0] == '/') {
         dir = xdg;
     } else {
@@ -278,6 +379,25 @@ bool terminal_init(void)
     }
     setlocale(LC_CTYPE, "");
 
+#ifdef _WIN32
+    /* our own console handles; the game's prints go to its stdout.txt and stderr.txt */
+    term_hout = CreateFileA("CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    term_hin  = CreateFileA("CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    if (term_hout == INVALID_HANDLE_VALUE || term_hin == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    term_fd = 0;
+    fflush(stdout);
+    fflush(stderr);
+    int devnull = _open("NUL", _O_WRONLY);
+    if (devnull >= 0) {
+        _dup2(devnull, 1);
+        _dup2(devnull, 2);
+        _close(devnull);
+    }
+#else
     /* our own handle; the game's prints go to its stdout.txt and stderr.txt */
     term_fd = dup(STDOUT_FILENO);
     fcntl(term_fd, F_SETFD, FD_CLOEXEC);
@@ -289,6 +409,7 @@ bool terminal_init(void)
         dup2(devnull, STDERR_FILENO);
         close(devnull);
     }
+#endif
     term_tty = true;
     term_read_size();
     atexit(terminal_fini);
@@ -303,8 +424,16 @@ bool terminal_silent(void) { return term_silent; }
  * Runs before the game's own static constructors, which read the cwd. The
  * C runtime hands constructors the program's arguments on Linux and macOS.
  */
+#ifdef _WIN32
+/* Windows hands constructors no arguments: the C runtime's copies */
+__attribute__((constructor(101))) static void term_early(void)
+{
+    int    argc = __argc;
+    char **argv = __argv;
+#else
 __attribute__((constructor(101))) static void term_early(int argc, char **argv, char **)
 {
+#endif
     const char *env = getenv("GOBLINHACK_SILENT");
     term_silent = env && *env && strcmp(env, "0");
     for (int i = 1; argv && i < argc; i++) {
@@ -328,6 +457,21 @@ void terminal_start(void)
         return;
     }
 
+#ifdef _WIN32
+    if (GetConsoleMode(term_hin, &term_saved_in_mode) && GetConsoleMode(term_hout, &term_saved_out_mode)) {
+        term_have_saved_modes = true;
+        term_saved_out_cp     = GetConsoleOutputCP();
+        term_saved_in_cp      = GetConsoleCP();
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+        SetConsoleMode(term_hout, ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING |
+                                      DISABLE_NEWLINE_AUTO_RETURN);
+        SetConsoleMode(term_hin, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS);
+    }
+    signal(SIGSEGV, term_fatal);
+    signal(SIGABRT, term_fatal);
+    signal(SIGTERM, term_fatal);
+#else
     if (tcgetattr(STDIN_FILENO, &term_saved_termios) == 0) {
         term_have_saved_termios = true;
         struct termios raw      = term_saved_termios;
@@ -351,6 +495,7 @@ void terminal_start(void)
     signal(SIGABRT, term_fatal);
     signal(SIGBUS, term_fatal);
     signal(SIGTERM, term_fatal);
+#endif
 
     term_started = true;
 
@@ -373,6 +518,15 @@ void terminal_fini(void)
     term_started = false;
 
     static const char reset[] = "\x1b[<u\x1b[?1003l\x1b[?1006l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
+#ifdef _WIN32
+    term_write(std::string(reset, sizeof(reset) - 1));
+    if (term_have_saved_modes) {
+        SetConsoleMode(term_hout, term_saved_out_mode);
+        SetConsoleMode(term_hin, term_saved_in_mode);
+        SetConsoleOutputCP(term_saved_out_cp);
+        SetConsoleCP(term_saved_in_cp);
+    }
+#else
     ssize_t unused = write(term_fd, reset, sizeof(reset) - 1);
     (void) unused;
 
@@ -381,6 +535,7 @@ void terminal_fini(void)
     }
     int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
     fcntl(STDIN_FILENO, F_SETFL, flags & ~O_NONBLOCK);
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -801,6 +956,64 @@ static void term_parse_input(bool flush_lone_esc)
     term_in.erase(0, i);
 }
 
+#ifdef _WIN32
+void terminal_wait(int ms)
+{
+    if (!term_started) {
+        if (ms > 0) {
+            Sleep((DWORD) ms);
+        }
+        return;
+    }
+    WaitForSingleObject(term_hin, ms < 0 ? INFINITE : (DWORD) ms);
+}
+
+/* the console's keys, mouse reports and resizes: keys as the UTF-8 bytes a
+ * terminal sends, into term_in */
+static void term_read_console(void)
+{
+    static WCHAR high;
+    DWORD        avail = 0;
+    while (GetNumberOfConsoleInputEvents(term_hin, &avail) && avail) {
+        INPUT_RECORD rec[128];
+        DWORD        n = 0;
+        if (!ReadConsoleInputW(term_hin, rec, 128, &n) || !n) {
+            break;
+        }
+        for (DWORD i = 0; i < n; i++) {
+            if (rec[i].EventType == WINDOW_BUFFER_SIZE_EVENT) {
+                term_resized = true;
+                continue;
+            }
+            if (rec[i].EventType != KEY_EVENT || !rec[i].Event.KeyEvent.bKeyDown) {
+                continue;
+            }
+            WCHAR c = rec[i].Event.KeyEvent.uChar.UnicodeChar;
+            if (!c) {
+                continue;
+            }
+            if (c >= 0xD800 && c < 0xDC00) {
+                high = c;
+                continue;
+            }
+            WCHAR pair[2];
+            int   len = 1;
+            pair[0]   = c;
+            if (c >= 0xDC00 && c < 0xE000 && high) {
+                pair[0] = high;
+                pair[1] = c;
+                len     = 2;
+            }
+            high = 0;
+            char buf[8];
+            int  b = WideCharToMultiByte(CP_UTF8, 0, pair, len, buf, sizeof(buf), NULL, NULL);
+            for (WORD r = 0; b > 0 && r < rec[i].Event.KeyEvent.wRepeatCount; r++) {
+                term_in.append(buf, (size_t) b);
+            }
+        }
+    }
+}
+#else
 void terminal_wait(int ms)
 {
     if (!term_started) {
@@ -815,6 +1028,7 @@ void terminal_wait(int ms)
     pfd.revents = 0;
     poll(&pfd, 1, ms);
 }
+#endif
 
 void terminal_poll(void)
 {
@@ -822,6 +1036,9 @@ void terminal_poll(void)
         return;
     }
 
+#ifdef _WIN32
+    term_read_console();
+#else
     char buf[4096];
     for (;;) {
         ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
@@ -830,6 +1047,7 @@ void terminal_poll(void)
         }
         term_in.append(buf, (size_t) n);
     }
+#endif
 
     if (!term_in.empty()) {
         bool waiting_on_esc = (term_in[term_in.size() - 1] == 0x1b) ||

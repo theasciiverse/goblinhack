@@ -600,7 +600,7 @@ public:
     void put (gh_stream_out& os, void *const*t, const char *name) const
     {
         put_name(os, name);
-        os << (long)*t << " ";
+        os << (long)(long long)*t << " "; /* Asciiverse: explicit, for 64-bit Windows */
     }
 
     gh_inline
@@ -773,7 +773,7 @@ public:
     {
         put_name(os, name);
 
-        os << (long)*t << " ";
+        os << (long)(long long)*t << " "; /* Asciiverse: explicit, for 64-bit Windows */
     }
 
     template <class T>
@@ -909,7 +909,7 @@ public:
         os << os.indent_str();
 
         for (c = v->begin(); c != v->end(); c++) {
-            os << (long)*c << " ";
+            os << (long)(long long)*c << " "; /* Asciiverse: explicit, for 64-bit Windows */
         }
 
         os.indent(-1);

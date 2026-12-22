@@ -1047,8 +1047,8 @@ void gh_level::fixup (void)
         t->self = t;
 
         GH_THING_LOG(t, " Recovered, "
-                     " old ptr " + tostring((long)t->self) +
-                     " new ptr " + tostring((long)t));
+                     " old ptr " + tostring((long)(long long)t->self) +
+                     " new ptr " + tostring((long)(long long)t));
     }
 
     GH_LOG("fixup: saved thing pointers");

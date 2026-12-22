@@ -262,6 +262,9 @@ typedef struct SDL_SysWMinfo {
     SDL_version version;
     SDL_SYSWM_TYPE subsystem;
     struct { struct { void *display; unsigned long wmwindow; void (*lock_func)(void); void (*unlock_func)(void); } x11; } info;
+#ifdef _WIN32
+    void *window; /* SDL 1.2's HWND, read by the game's Windows code in src/sdl/window.cpp */
+#endif
 } SDL_SysWMinfo;
 /* never reached: SDL_GetWMInfo reports no window system */
 #define DefaultScreen(d)       0

@@ -4,7 +4,7 @@
 # and the licence, readme and change notes.
 set -eu
 rm -rf stage && mkdir -p stage
-cp goblinhack stage/goblinhack
+if [ -f goblinhack.exe ]; then cp goblinhack.exe stage/goblinhack.exe; else cp goblinhack stage/goblinhack; fi
 mkdir -p stage/resources
 # the game's files only: no build files and no source compiled into the game
 (cd src/resources && tar -cf - --exclude='Makefile*' --exclude='*.cpp' --exclude='*.o' --exclude='*.d' .) \
