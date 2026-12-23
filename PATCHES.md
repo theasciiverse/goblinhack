@@ -83,6 +83,11 @@ own sources change only in small hooks, all under `GHACK_TERMINAL`.
   `<iterator>`, which clang's C++ library does not bring in with the
   others (`back_insert_iterator` in `src/io/dir.cpp` and
   `src/ui/player_powerup_chooser.cpp`).
+  `terminal.cpp`'s three strings (`term_in`, `term_state`, `term_exe`) are
+  made on first use on Windows (since v1.20+20210926-av.3): there their
+  own constructors ran after `term_early()`, the priority-101 constructor
+  that fills them, and emptied them again, so the game looked for
+  `/resources` and exited at once.
 - **Session log**: `GOBLINHACK_LOG=1` writes `goblinhack-terminal.log` in
   the state folder: every key, resizes, and a snapshot (level, hero square)
   once a second.
@@ -106,3 +111,10 @@ own sources change only in small hooks, all under `GHACK_TERMINAL`.
   runners were often not available), Windows x64 and ARM64
   (`goblinhack-<target>.zip`, since v1.20+20210926-av.2).
 - `asciiverse/record-preview.py`: the catalog preview.
+
+- **macOS archives carried over.** The macOS archives in
+  v1.20+20210926-av.3 are the ones from v1.20+20210926-av.2, unchanged:
+  that release changed only Windows code (`_WIN32`), and GitHub's Mac
+  runners were oversubscribed. The `macos` job is off (`if: ${{ false }}`)
+  and `macos-carry` downloads them instead; remove the `if` to build them
+  again.

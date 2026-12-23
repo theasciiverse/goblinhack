@@ -75,11 +75,25 @@ static int            term_cols = 100;
 static int            term_rows = 30;
 static volatile bool  term_resized;
 static bool           term_kitty_keys;
+#ifdef _WIN32
+/*
+ * Filled by term_early(), a priority-101 constructor. On Windows the
+ * strings' own constructors run after it and would empty them again, so
+ * each is made on first use instead.
+ */
+static std::string &term_in_ref(void) { static std::string s; return s; }
+static std::string &term_state_ref(void) { static std::string s; return s; }
+static std::string &term_exe_ref(void) { static std::string s; return s; }
+#define term_in term_in_ref()
+#define term_state term_state_ref()
+#define term_exe term_exe_ref()
+#else
 static std::string    term_in;
-static uint64_t       term_in_esc_at;
-static uint64_t       term_last_frame_ms;
 static std::string    term_state;
 static std::string    term_exe;
+#endif
+static uint64_t       term_in_esc_at;
+static uint64_t       term_last_frame_ms;
 static FILE          *term_logf;
 
 /* what is on the terminal now */
